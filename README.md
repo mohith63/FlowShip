@@ -261,7 +261,7 @@ sequenceDiagram
     F->>S: CreateShipment(request_id) over gRPC
     S->>S: idempotently create shipment
     S-->>F: shipment_id + tracking_number
-    F->>F: store tracking; advance DISPATCHED
+    F->>F: store tracking#59; advance DISPATCHED
     F->>K: FulfillmentStatusChanged.v1
     K->>O: status events
 ```
