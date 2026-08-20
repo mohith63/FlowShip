@@ -12,5 +12,6 @@ resources:
   - inventory-service.yaml
   - payment-service.yaml
   - fulfillment-service.yaml
+  - shipping-service.yaml
   - pod-disruption-budgets.yaml
   - network-policies.yaml

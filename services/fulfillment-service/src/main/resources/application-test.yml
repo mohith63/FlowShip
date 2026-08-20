@@ -21,3 +21,7 @@ management:
   # No Tempo running under Testcontainers — exporting would just retry against a closed port.
   tracing:
     enabled: false
+
+app:
+  shipping:
+    dispatch-interval: 1h

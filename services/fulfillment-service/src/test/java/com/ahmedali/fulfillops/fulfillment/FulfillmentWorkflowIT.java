@@ -16,6 +16,8 @@ import com.ahmedali.fulfillops.fulfillment.messaging.OutboxEventRepository;
 import com.ahmedali.fulfillops.fulfillment.service.FulfillmentCommandService;
 import com.ahmedali.fulfillops.fulfillment.service.InvalidFulfillmentRequestException;
 import com.ahmedali.fulfillops.fulfillment.service.InvalidFulfillmentTransitionException;
+import com.ahmedali.fulfillops.fulfillment.shipping.ShippingRequestRepository;
+import com.ahmedali.fulfillops.fulfillment.shipping.ShippingRequestStatus;
 import com.networknt.schema.Error;
 import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaLocation;
@@ -54,6 +56,7 @@ class FulfillmentWorkflowIT {
   @Autowired private OutboxEventRepository outboxEventRepository;
   @Autowired private FulfillmentCommandService fulfillmentCommandService;
   @Autowired private ObjectMapper objectMapper;
+  @Autowired private ShippingRequestRepository shippingRequestRepository;
 
   @Test
   void advancingThroughEveryStatusRecordsHistoryAndPublishesSchemaValidEvents() throws Exception {
@@ -63,6 +66,10 @@ class FulfillmentWorkflowIT {
 
     advance(fulfillmentId, 0, "PICKING", null, null, correlationId);
     advance(fulfillmentId, 1, "PACKED", null, null, correlationId);
+    assertThat(shippingRequestRepository.findByFulfillmentId(fulfillmentId))
+        .get()
+        .extracting(request -> request.getStatus())
+        .isEqualTo(ShippingRequestStatus.PENDING);
     advance(fulfillmentId, 2, "DISPATCHED", "TRACK-FICTIONAL-001", null, correlationId);
     advance(fulfillmentId, 3, "DELIVERED", null, Instant.now(), correlationId);
 

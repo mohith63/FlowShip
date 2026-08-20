@@ -7,6 +7,7 @@ import com.ahmedali.fulfillops.fulfillment.domain.FulfillmentStatusHistory;
 import com.ahmedali.fulfillops.fulfillment.domain.FulfillmentStatusHistoryRepository;
 import com.ahmedali.fulfillops.fulfillment.domain.FulfillmentStatusTransitions;
 import com.ahmedali.fulfillops.fulfillment.messaging.OutboxEventWriter;
+import com.ahmedali.fulfillops.fulfillment.shipping.ShippingRequestTransaction;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Instant;
 import java.util.Optional;
@@ -39,16 +40,19 @@ public class FulfillmentTransition {
   private final FulfillmentStatusHistoryRepository statusHistoryRepository;
   private final OutboxEventWriter outboxEventWriter;
   private final MeterRegistry meterRegistry;
+  private final ShippingRequestTransaction shippingRequests;
 
   public FulfillmentTransition(
       FulfillmentRepository fulfillmentRepository,
       FulfillmentStatusHistoryRepository statusHistoryRepository,
       OutboxEventWriter outboxEventWriter,
-      MeterRegistry meterRegistry) {
+      MeterRegistry meterRegistry,
+      ShippingRequestTransaction shippingRequests) {
     this.fulfillmentRepository = fulfillmentRepository;
     this.statusHistoryRepository = statusHistoryRepository;
     this.outboxEventWriter = outboxEventWriter;
     this.meterRegistry = meterRegistry;
+    this.shippingRequests = shippingRequests;
   }
 
   @Transactional
@@ -86,6 +90,10 @@ public class FulfillmentTransition {
 
     statusHistoryRepository.save(
         new FulfillmentStatusHistory(fulfillmentId, newStatus, actorId, notes));
+
+    if (newStatus == FulfillmentStatus.PACKED) {
+      shippingRequests.ensurePending(fulfillmentId, fulfillment.getOrderId());
+    }
 
     outboxEventWriter.write(
         STATUS_CHANGED_EVENT_TYPE,

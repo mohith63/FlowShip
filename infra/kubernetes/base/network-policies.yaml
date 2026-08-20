@@ -94,3 +94,45 @@ spec:
           protocol: TCP
         - port: 8084
           protocol: TCP
+        - port: 8085
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fulfillment-to-shipping-grpc
+  namespace: fulfillops
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: shipping-service
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: fulfillment-service
+      ports:
+        - port: 9095
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fulfillment-shipping-egress
+  namespace: fulfillops
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: fulfillment-service
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: shipping-service
+      ports:
+        - port: 9095
+          protocol: TCP

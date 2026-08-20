@@ -7,7 +7,7 @@ COMPOSE = docker compose --env-file .env -f infra/compose/docker-compose.yml
 DEMO_COMPOSE = $(COMPOSE) -f infra/compose/docker-compose.apps.yml --profile demo
 
 .PHONY: verify verify-all audit format format-check test build docker-build clean \
-        run-order run-inventory run-payment run-fulfillment \
+        run-order run-inventory run-payment run-fulfillment run-shipping \
         infra-up infra-down infra-status logs smoke smoke-inventory smoke-payment smoke-fulfillment \
         smoke-cancellation smoke-operations \
         demo-up demo-down demo-logs kind-up kind-smoke kind-down
@@ -26,11 +26,12 @@ test: ## Run unit tests only, skip the full verify lifecycle.
 
 build: verify
 
-docker-build: ## Build all four service images locally (no push).
+docker-build: ## Build all five service images locally (no push).
 	docker build -f services/order-service/Dockerfile -t fulfillops/order-service .
 	docker build -f services/inventory-service/Dockerfile -t fulfillops/inventory-service .
 	docker build -f services/payment-service/Dockerfile -t fulfillops/payment-service .
 	docker build -f services/fulfillment-service/Dockerfile -t fulfillops/fulfillment-service .
+	docker build -f services/shipping-service/Dockerfile -t fulfillops/shipping-service .
 
 verify-all: ## Run every feasible local check (backend, frontend, kustomize, terraform, compose).
 	./scripts/verify-all.sh
@@ -53,6 +54,9 @@ run-payment: ## Run Payment Service against the Compose infra (profile: local).
 run-fulfillment: ## Run Fulfillment Service against the Compose infra (profile: local).
 	set -a && . ./.env && set +a && SPRING_PROFILES_ACTIVE=local ./mvnw -pl services/fulfillment-service spring-boot:run
 
+run-shipping: ## Run Shipping Service against the Compose infra (profile: local).
+	set -a && . ./.env && set +a && SPRING_PROFILES_ACTIVE=local ./mvnw -pl services/shipping-service spring-boot:run
+
 clean:
 	./mvnw -B clean
 
@@ -70,7 +74,7 @@ infra-status: ## Show infrastructure container status and health.
 logs: ## Follow infrastructure container logs (Ctrl-C to stop watching).
 	$(COMPOSE) logs -f
 
-smoke: ## Start all four services against the running infra, verify JWT + whoami + public health, then stop them.
+smoke: ## Start the original four HTTP services, verify JWT + whoami + public health, then stop them.
 	./scripts/smoke.sh
 
 smoke-inventory: ## Create stock, place a real order, and observe the resulting Inventory event on Kafka.
@@ -89,7 +93,7 @@ smoke-operations: ## Exercise the ops API end to end: KPI overview, work queue, 
 	./scripts/smoke-operations.sh
 
 # --- Production-like demo: the complete stack, services in containers -------------------
-demo-up: ## Build and start the complete demo (infra + observability + all four services in containers).
+demo-up: ## Build and start the complete demo (infra + observability + all five services in containers).
 	@test -f .env || (echo "Missing .env — run: cp .env.example .env" >&2 && exit 1)
 	$(DEMO_COMPOSE) up -d --build
 	./scripts/wait-for-infra-healthy.sh
@@ -97,8 +101,8 @@ demo-up: ## Build and start the complete demo (infra + observability + all four 
 demo-down: ## Stop the demo stack. Does NOT delete volumes — pass DOWN_ARGS=-v to also wipe them.
 	$(DEMO_COMPOSE) down $(DOWN_ARGS)
 
-demo-logs: ## Follow the four service containers' logs.
-	$(DEMO_COMPOSE) logs -f order-service inventory-service payment-service fulfillment-service
+demo-logs: ## Follow the five service containers' logs.
+	$(DEMO_COMPOSE) logs -f order-service inventory-service payment-service fulfillment-service shipping-service
 
 # --- Local Kubernetes (kind) ------------------------------------------------------------
 kind-up: ## Create the kind cluster, build/load images, and deploy (leaves the cluster running).

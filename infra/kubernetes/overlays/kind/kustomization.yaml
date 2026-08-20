@@ -16,3 +16,5 @@ images:
     newTag: local
   - name: fulfillops/fulfillment-service
     newTag: local
+  - name: fulfillops/shipping-service
+    newTag: local

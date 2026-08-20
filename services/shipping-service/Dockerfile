@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1
+#
+# Build context is the repository root:
+#   docker build -f services/shipping-service/Dockerfile -t flowship/shipping-service .
+
+FROM eclipse-temurin:21-jdk-noble@sha256:35685c7e23352983a48882d97cd9875f5284c228db71d1e2476e5e6c1bab1080 AS build
+WORKDIR /workspace
+
+COPY .mvn/ .mvn/
+COPY mvnw pom.xml ./
+COPY contracts/pom.xml contracts/pom.xml
+COPY contracts/grpc-contracts/pom.xml contracts/grpc-contracts/pom.xml
+COPY services/order-service/pom.xml services/order-service/pom.xml
+COPY services/inventory-service/pom.xml services/inventory-service/pom.xml
+COPY services/payment-service/pom.xml services/payment-service/pom.xml
+COPY services/fulfillment-service/pom.xml services/fulfillment-service/pom.xml
+COPY services/shipping-service/pom.xml services/shipping-service/pom.xml
+RUN ./mvnw -q -pl services/shipping-service -am dependency:go-offline
+
+COPY contracts/grpc-contracts/src contracts/grpc-contracts/src
+COPY services/shipping-service/src services/shipping-service/src
+RUN ./mvnw -q -pl services/shipping-service -am package -DskipTests
+
+FROM eclipse-temurin:21-jre-noble@sha256:373787d1d45a87f084fda43e7de0e9acf5eedee049446efac738f13587ec4c64
+
+ARG SERVICE_VERSION=0.1.0-SNAPSHOT
+ARG VCS_REF=unknown
+ARG BUILD_DATE=unknown
+LABEL org.opencontainers.image.title="FlowShip Shipping Service" \
+      org.opencontainers.image.description="Idempotent shipment creation over gRPC for packed fulfillments." \
+      org.opencontainers.image.version="${SERVICE_VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.vendor="FlowShip" \
+      org.opencontainers.image.base.name="docker.io/library/eclipse-temurin:21-jre-noble"
+
+RUN useradd --system --create-home --shell /usr/sbin/nologin flowship
+USER flowship
+WORKDIR /app
+COPY --from=build /workspace/services/shipping-service/target/shipping-service.jar app.jar
+
+EXPOSE 8085 9095
+HEALTHCHECK --interval=30s --timeout=3s --start-period=30s --retries=3 \
+    CMD wget -qO- http://localhost:8085/actuator/health | grep -q '"status":"UP"' || exit 1
+
+ENTRYPOINT ["java", "-jar", "app.jar"]

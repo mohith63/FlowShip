@@ -16,12 +16,15 @@ WORKDIR /workspace
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
 COPY contracts/pom.xml contracts/pom.xml
+COPY contracts/grpc-contracts/pom.xml contracts/grpc-contracts/pom.xml
 COPY services/order-service/pom.xml services/order-service/pom.xml
 COPY services/inventory-service/pom.xml services/inventory-service/pom.xml
 COPY services/payment-service/pom.xml services/payment-service/pom.xml
 COPY services/fulfillment-service/pom.xml services/fulfillment-service/pom.xml
+COPY services/shipping-service/pom.xml services/shipping-service/pom.xml
 RUN ./mvnw -q -pl services/fulfillment-service -am dependency:go-offline
 
+COPY contracts/grpc-contracts/src contracts/grpc-contracts/src
 COPY services/fulfillment-service/src services/fulfillment-service/src
 RUN ./mvnw -q -pl services/fulfillment-service -am package -DskipTests
 

@@ -25,7 +25,7 @@ CLUSTER_NAME="fulfillops"
 NAMESPACE="fulfillops"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 KUBECTL="kubectl --context kind-${CLUSTER_NAME}"
-SERVICES="order-service inventory-service payment-service fulfillment-service"
+SERVICES="order-service inventory-service payment-service fulfillment-service shipping-service"
 
 require_tools() {
   for tool in kind kubectl docker; do
@@ -63,6 +63,7 @@ create_secret_from_env() {
     --from-literal=INVENTORY_DB_PASSWORD="${INVENTORY_DB_PASSWORD}" \
     --from-literal=PAYMENT_DB_PASSWORD="${PAYMENT_DB_PASSWORD}" \
     --from-literal=FULFILLMENT_DB_PASSWORD="${FULFILLMENT_DB_PASSWORD}" \
+    --from-literal=SHIPPING_DB_PASSWORD="${SHIPPING_DB_PASSWORD}" \
     --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD}" \
     --dry-run=client -o yaml | $KUBECTL apply -f -
 }
@@ -122,6 +123,7 @@ service_port() {
     inventory-service) echo 8082 ;;
     payment-service) echo 8083 ;;
     fulfillment-service) echo 8084 ;;
+    shipping-service) echo 8085 ;;
   esac
 }
 

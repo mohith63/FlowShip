@@ -172,7 +172,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [order-service, inventory-service, payment-service, fulfillment-service]
+        service: [order-service, inventory-service, payment-service, fulfillment-service, shipping-service]
     steps:
       - uses: actions/checkout@v4
       # Build only — images are never pushed from CI. Later jobs scan and inventory
@@ -204,7 +204,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [order-service, inventory-service, payment-service, fulfillment-service]
+        service: [order-service, inventory-service, payment-service, fulfillment-service, shipping-service]
     steps:
       - name: Download image tarball
         uses: actions/download-artifact@v4
@@ -240,7 +240,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [order-service, inventory-service, payment-service, fulfillment-service]
+        service: [order-service, inventory-service, payment-service, fulfillment-service, shipping-service]
     steps:
       - name: Download image tarball
         uses: actions/download-artifact@v4

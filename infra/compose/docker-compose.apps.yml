@@ -141,6 +141,31 @@ services:
       REDIS_PORT: "6379"
       REDIS_PASSWORD: ${REDIS_PASSWORD}
       OIDC_ISSUER_URI: http://host.docker.internal:8080/realms/fulfillops
+      SHIPPING_GRPC_HOST: shipping-service
+      SHIPPING_GRPC_PORT: "9095"
       MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://tempo:4318/v1/traces
     ports:
       - "8084:8084"
+
+  shipping-service:
+    profiles: ["demo"]
+    build:
+      context: ../..
+      dockerfile: services/shipping-service/Dockerfile
+    image: fulfillops/shipping-service:local
+    container_name: fulfillops-shipping-service
+    depends_on:
+      postgres: { condition: service_healthy }
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      SPRING_PROFILES_ACTIVE: production-like
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      SHIPPING_DB_NAME: ${SHIPPING_DB_NAME}
+      SHIPPING_DB_USERNAME: ${SHIPPING_DB_USERNAME}
+      SHIPPING_DB_PASSWORD: ${SHIPPING_DB_PASSWORD}
+      MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://tempo:4318/v1/traces
+    ports:
+      - "8085:8085"
+      - "9095:9095"

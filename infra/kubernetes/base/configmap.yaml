@@ -31,3 +31,7 @@ data:
   PAYMENT_DB_USERNAME: payment_service
   FULFILLMENT_DB_NAME: fulfillment_db
   FULFILLMENT_DB_USERNAME: fulfillment_service
+  SHIPPING_DB_NAME: shipping_db
+  SHIPPING_DB_USERNAME: shipping_service
+  SHIPPING_GRPC_HOST: shipping-service
+  SHIPPING_GRPC_PORT: "9095"

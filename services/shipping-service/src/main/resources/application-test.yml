@@ -1,0 +1,13 @@
+spring:
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+  grpc:
+    server:
+      port: 0
+management:
+  tracing:
+    enabled: false

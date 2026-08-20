@@ -1,9 +1,13 @@
-# FulfillOps - Order Fulfillment Operations Platform
+# FlowShip — Distributed Fulfillment & Delivery Orchestration Platform
 
-An event-driven order fulfillment and operations platform built with Java 21, Spring Boot, Kafka,
-PostgreSQL, React, and TypeScript. FulfillOps follows orders across inventory, payment, and warehouse
-services while giving operators the dashboards, incident tools, recovery workflows, and reliability
-signals needed to keep the pipeline running.
+FlowShip extends the original **FulfillOps** event-driven order fulfillment platform with delivery
+orchestration. The FulfillOps foundation remains responsible for orders, inventory, payment,
+warehouse operations, and the operator console. FlowShip adds a Shipping Service, a versioned gRPC/
+Protobuf contract, durable dispatch requests, idempotent shipment creation, retry/recovery behavior,
+shipping telemetry, and Docker Compose/Kubernetes integration.
+
+The original project attribution and [MIT License](LICENSE) are preserved. Existing package names and
+image names retain `fulfillops` where changing them would be a disruptive refactor.
 
 [![CI](https://github.com/AhmedKamal-41/FullOps/actions/workflows/ci.yml/badge.svg)](https://github.com/AhmedKamal-41/FullOps/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/AhmedKamal-41/FullOps/actions/workflows/codeql.yml/badge.svg)](https://github.com/AhmedKamal-41/FullOps/actions/workflows/codeql.yml)
@@ -29,6 +33,7 @@ signals needed to keep the pipeline running.
 ## Table of contents
 
 - [Overview](#overview)
+- [My Extensions](#my-extensions)
 - [Key features](#key-features)
 - [Engineering highlights](#engineering-highlights)
 - [Architecture](#architecture)
@@ -70,6 +75,34 @@ workflow, low-stock signals, and dead-letter replay. Together the backend and co
 Java and Spring Boot service design, Kafka choreography, transactional messaging, concurrency-safe
 data handling, reliability and failure recovery, and an operations-focused frontend.
 
+When warehouse work reaches `PACKED`, FlowShip durably records a shipping request. A background
+dispatcher calls Shipping Service over gRPC; Shipping Service creates one shipment per stable request
+ID and returns its tracking number. Fulfillment stores that tracking number and advances the work to
+`DISPATCHED` in one transaction. A temporary shipping outage leaves the fulfillment `PACKED` and the
+request retryable instead of losing the delivery handoff.
+
+## My Extensions
+
+The FlowShip work added on top of the original FulfillOps foundation is deliberately scoped:
+
+- **Shipping Service** with its own `shipping_db`, Flyway migration, health endpoint, and non-root
+  container image.
+- **gRPC/Protobuf contract** in `contracts/grpc-contracts`, shared as a generated-code Maven module by
+  Fulfillment and Shipping without coupling their domain models.
+- **Durable shipping request pattern** in Fulfillment: moving to `PACKED` atomically creates a stable
+  request row; a scheduled dispatcher claims due work and calls Shipping Service.
+- **Idempotent shipment creation** using a unique request ID, so a lost gRPC response or redelivery
+  returns the already-created shipment and never creates a second one.
+- **Retry and recovery** with persisted attempt count, next-attempt time, last error, exponential
+  backoff, and `FAILED_RETRYABLE`/`COMPLETED` states. Fulfillment remains `PACKED` until success.
+- **Tests** covering the gRPC boundary, idempotency, successful dispatch, unavailable Shipping,
+  persisted retry metadata, and recovery. The full reactor currently contains 308 passing tests.
+- **Metrics and traces** for gRPC requests/failures, shipment creation/duplicates, dispatch
+  success/retry, and OpenTelemetry propagation from the Fulfillment dispatcher into Shipping.
+- **Kubernetes integration** for Shipping deployment/service, configuration/secrets, network policy,
+  disruption budget, and the kind overlay. This repository uses Kustomize; it does not claim Helm or
+  a managed Kubernetes deployment.
+
 ## Key features
 
 - **Idempotent order placement** — a reused idempotency key returns the original result; the same key
@@ -79,8 +112,8 @@ data handling, reliability and failure recovery, and an operations-focused front
   stock is reserved under database locking, and the loser retries rather than corrupting the count.
 - **Deterministic payment simulator** — authorizations, declines, and refunds are decided by seeded
   amounts, so failure and retry behavior is reproducible in demos and tests without any real gateway.
-- **Warehouse fulfillment state machine** — operators advance orders through
-  `PICKING → PACKED → DISPATCHED → DELIVERED`, with status only ever moving forward.
+- **Warehouse and shipping state machine** — operators advance `PICKING → PACKED`; successful
+  shipment creation advances `PACKED → DISPATCHED`, after which delivery can reach `DELIVERED`.
 - **Event-driven cancellation and compensation** — a cancellation releases stock, refunds payment,
   and cancels the fulfillment, finalizing only once every required compensation is confirmed.
 - **Dead-letter persistence and audited replay** — a message that exhausts its retry budget is stored
@@ -97,7 +130,7 @@ data handling, reliability and failure recovery, and an operations-focused front
 - **Keycloak authentication and role authorization** — CUSTOMER, OPERATOR, and ADMIN roles enforced
   at both the URL and service layers.
 - **Distributed tracing, metrics, dashboards, and alerts** — one order follows as a single trace
-  across all four services and every Kafka hop.
+  across Kafka and the Fulfillment-to-Shipping gRPC hop.
 
 ## Engineering highlights
 
@@ -144,16 +177,18 @@ data handling, reliability and failure recovery, and an operations-focused front
 
 ## Architecture
 
-Four backend services split by business capability, each owning its own database and coordinating only
-through Kafka events. The React console talks to service HTTP APIs — mostly Order Service's operations
-projection and Fulfillment Service's action endpoints — and never touches a database or Kafka directly.
+Five backend services are split by business capability, each owning its own database. The original
+four coordinate through Kafka events. Fulfillment invokes Shipping over gRPC only after first making
+the intent durable in its own database. The React console talks to HTTP APIs and never touches a
+database or Kafka directly.
 
 | Component | Responsibility | Main technology |
 |---|---|---|
 | Order Service | Order lifecycle, cancellation, reconciliation, operations projection | Spring Boot, PostgreSQL, Kafka |
 | Inventory Service | Products, stock, race-safe reservations and releases | Spring Boot, PostgreSQL, Redis, Kafka |
 | Payment Service | Deterministic authorization, declines, refunds, provider resilience | Spring Boot, PostgreSQL, Resilience4j, Kafka |
-| Fulfillment Service | Warehouse assignment and fulfillment state transitions | Spring Boot, PostgreSQL, Kafka |
+| Fulfillment Service | Warehouse workflow, durable shipping requests, dispatch retries, tracking | Spring Boot, PostgreSQL, Kafka, gRPC client |
+| Shipping Service | Idempotent shipment creation and carrier/tracking allocation | Spring Boot, PostgreSQL, gRPC server |
 | Ops Console | KPIs, work queue, order timelines, incidents, fulfillment actions | React, TypeScript |
 | Identity | Authentication and CUSTOMER/OPERATOR/ADMIN roles | Keycloak |
 | Observability | Metrics, traces, dashboards, and alerting | Prometheus, Tempo, Grafana, OpenTelemetry |
@@ -161,11 +196,12 @@ projection and Fulfillment Service's action endpoints — and never touches a da
 ```mermaid
 flowchart LR
   Customer["Customer / Ops Console"] -->|REST + JWT| Order
-  subgraph Services["Four services — a database each, no shared tables"]
+  subgraph Services["Five services — a database each, no shared tables"]
     Order["Order Service"]
     Inventory["Inventory Service"]
     Payment["Payment Service"]
     Fulfillment["Fulfillment Service"]
+    Shipping["Shipping Service"]
   end
   Order -->|OrderPlaced| Kafka(("Kafka<br/>versioned events"))
   Inventory -->|Reserved / Rejected / Released / LowStock| Kafka
@@ -175,10 +211,12 @@ flowchart LR
   Kafka --> Inventory
   Kafka --> Payment
   Kafka --> Fulfillment
+  Fulfillment -->|"durable request + gRPC CreateShipment"| Shipping
   Order --- OrderDB[("order_db")]
   Inventory --- InvDB[("inventory_db")]
   Payment --- PayDB[("payment_db")]
   Fulfillment --- FulDB[("fulfillment_db")]
+  Shipping --- ShipDB[("shipping_db")]
 ```
 
 Deeper design, data ownership, the full state machine, and the key engineering decisions are in
@@ -191,9 +229,12 @@ Deeper design, data ownership, the full state machine, and the key engineering d
 3. Inventory Service reserves or rejects stock.
 4. Payment Service authorizes or declines the simulated payment.
 5. Fulfillment Service assigns warehouse work.
-6. An operator advances the fulfillment through its stages.
-7. Order Service consumes every service's events to keep its operations projection current.
-8. A failure at any step triggers compensation or, if it cannot be auto-resolved, operator review.
+6. An operator claims the work and advances it through `PICKING` to `PACKED`.
+7. Fulfillment atomically creates a durable shipping request while entering `PACKED`.
+8. The dispatcher calls Shipping Service's `CreateShipment` gRPC method with that stable request ID.
+9. Shipping idempotently creates a shipment and returns its carrier and tracking number.
+10. Fulfillment stores the tracking number, marks the request `COMPLETED`, and moves to `DISPATCHED`.
+11. Order Service consumes the fulfillment event and advances its operations projection.
 
 ```mermaid
 sequenceDiagram
@@ -203,6 +244,7 @@ sequenceDiagram
     participant I as Inventory Service
     participant P as Payment Service
     participant F as Fulfillment Service
+    participant S as Shipping Service
     participant Op as Operator / Ops Console
 
     C->>O: POST /orders (Idempotency-Key)
@@ -214,8 +256,13 @@ sequenceDiagram
     K->>F: PaymentAuthorized.v1
     F->>K: FulfillmentAssigned.v1
     K->>O: status events (advance projection)
-    Op->>F: advance PICKING → PACKED → DISPATCHED → DELIVERED
-    F->>K: FulfillmentStatusChanged.v1 (per step)
+    Op->>F: advance PICKING → PACKED
+    F->>F: persist shipping request with PACKED
+    F->>S: CreateShipment(request_id) over gRPC
+    S->>S: idempotently create shipment
+    S-->>F: shipment_id + tracking_number
+    F->>F: store tracking; advance DISPATCHED
+    F->>K: FulfillmentStatusChanged.v1
     K->>O: status events
 ```
 
@@ -232,6 +279,7 @@ or after dispatch is never automated — goods are in transit, so it becomes an 
 | Language / runtime | Java 21 |
 | Backend framework | Spring Boot 4.1, Spring Data JPA, Spring Security OAuth2 Resource Server |
 | Messaging | Apache Kafka (Spring Kafka `@RetryableTopic`) |
+| Service RPC | gRPC with versioned Protobuf contracts |
 | Persistence | PostgreSQL, Flyway migrations |
 | Cache | Redis (disposable caches only) |
 | Resilience | Resilience4j (retry + circuit breaker) |
@@ -279,6 +327,9 @@ Each mechanism below states the failure it prevents, where it lives, and how it 
 | Reconciliation (advisory lock) | Stuck orders lost silently; double-nudging | Order Service scheduler under `pg_advisory_lock` | Reconciliation integration tests |
 | Circuit breaker | Hammering a failing payment provider | Resilience4j around the provider call | Payment resilience unit tests + failure scenario |
 | Redis fallback | A cache outage becoming a failed request | Wrapped cache reads → PostgreSQL | Redis-outage failure scenario |
+| Durable shipping request | A `PACKED` fulfillment losing its shipping handoff | Fulfillment `shipping_requests` table | Shipping dispatch integration tests |
+| Idempotent shipment creation | Duplicate shipments after retry/ambiguous response | Shipping unique request ID | Shipping gRPC integration tests |
+| Persisted shipping retry | Shipping outage causing loss or premature dispatch | Attempt/error/next-attempt metadata | Unavailable-Shipping tests + Compose validation |
 
 Delivery is **at least once, never exactly once** — the project does not claim otherwise. See
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#at-least-once-delivery-and-idempotency).
@@ -340,6 +391,11 @@ and Order Service owns the operations projection built from every service's even
 Full catalog: [`docs/EVENT_CATALOG.md`](docs/EVENT_CATALOG.md). Wire format and schemas:
 [`contracts/README.md`](contracts/README.md).
 
+Shipping does not introduce a Kafka topic or event. The handoff is intentionally Fulfillment-owned:
+`fulfillment_db.shipping_requests` is the durable request/retry record, while
+`shipping_db.shipments` is Shipping Service's idempotent shipment record. Fulfillment publishes the
+existing `FulfillmentStatusChanged.v1` event after it stores tracking and reaches `DISPATCHED`.
+
 ## Testing strategy
 
 | Layer | Tool | What it verifies |
@@ -347,6 +403,7 @@ Full catalog: [`docs/EVENT_CATALOG.md`](docs/EVENT_CATALOG.md). Wire format and 
 | Unit | JUnit 5, Mockito | Business rules and calculations |
 | Web slice | Spring MVC Test, Spring Security Test | Validation and authorization |
 | Integration | Testcontainers | PostgreSQL, Kafka, Redis, migrations, concurrency and messaging |
+| gRPC integration | Testcontainers + in-process/network gRPC | Shipment idempotency, dispatch, unavailable server, retry persistence |
 | Contract | JSON Schema validation | Event examples match their schemas |
 | Frontend | Vitest | Components, hooks, and UI behavior |
 | End-to-end | Playwright | Operator workflows |
@@ -361,26 +418,23 @@ Full strategy and commands: [`docs/TESTING.md`](docs/TESTING.md). Raw k6 summari
 **Prerequisites:** JDK 21 and Docker (Maven is bundled via `./mvnw`). Node 20+ for the console.
 
 ```bash
-# 1. Clone
-git clone https://github.com/AhmedKamal-41/FullOps.git
-cd FullOps
-
-# 2. Copy the fictional local environment file
+# 1. Copy the fictional local environment file
 cp .env.example .env
 
-# 3. Start infrastructure (PostgreSQL, Kafka, Redis, Keycloak) and wait until healthy
+# 2. Start infrastructure (PostgreSQL, Kafka, Redis, Keycloak) and wait until healthy
 make infra-up
 
-# 4. Start each service (one per terminal), against the running infra
+# 3. Start each service (one per terminal), against the running infra
 make run-order
 make run-inventory
 make run-payment
-make run-fulfillment
+make run-shipping
+make run-fulfillment  # start after Shipping; it connects to localhost:9095
 
-# 5. Start the operations console
+# 4. Start the operations console
 cd apps/ops-console && npm install && npm run dev
 
-# 6. Open the console
+# 5. Open the console
 open http://localhost:5173
 ```
 
@@ -390,7 +444,7 @@ Sign in with a fictional demo user (`operator.demo` / `OperatorDemo!123`).
 
 ```bash
 make infra-up             # infrastructure only (Postgres, Kafka, Redis, Keycloak)
-make demo-up              # full containerized demo: infra + observability + all four services
+make demo-up              # infra + observability + all five services, including Shipping
 make infra-status         # container health at a glance
 make infra-down           # stop, preserving data in named volumes
 make infra-down DOWN_ARGS=-v   # DESTRUCTIVE: stop and delete all volumes/data
@@ -399,6 +453,36 @@ make infra-down DOWN_ARGS=-v   # DESTRUCTIVE: stop and delete all volumes/data
 The observability stack (Prometheus, Grafana, Tempo) comes up with `make demo-up`; Grafana is at
 `http://localhost:3000`.
 
+### Existing PostgreSQL volumes
+
+The Postgres initialization scripts run only when `postgres-data` is empty. Therefore a volume created
+before Shipping Service was added will not contain `shipping_db`. Check without changing data:
+
+```bash
+docker exec fulfillops-postgres psql -U postgres -d postgres -tAc \
+  "SELECT datname FROM pg_database WHERE datname = 'shipping_db'"
+```
+
+If that prints nothing, run this idempotent command from the repository root. It creates only the
+missing Shipping role/database and does not delete or recreate the volume:
+
+```bash
+set -a; . ./.env; set +a
+docker exec -i fulfillops-postgres psql -v ON_ERROR_STOP=1 \
+  -U "$POSTGRES_SUPERUSER" -d postgres \
+  --set=shipping_password="$SHIPPING_DB_PASSWORD" <<'SQL'
+SELECT 'CREATE USER shipping_service WITH PASSWORD ' || quote_literal(:'shipping_password')
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'shipping_service') \gexec
+SELECT 'CREATE DATABASE shipping_db OWNER shipping_service'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'shipping_db') \gexec
+REVOKE ALL ON DATABASE shipping_db FROM PUBLIC;
+GRANT ALL PRIVILEGES ON DATABASE shipping_db TO shipping_service;
+SQL
+```
+
+Do not use `make infra-down DOWN_ARGS=-v` for this migration: that command deletes every local named
+volume and is unnecessary.
+
 ## Environment variables
 
 All values in `.env.example` are fictional and valid only against the local stack. The essentials:
@@ -406,29 +490,164 @@ All values in `.env.example` are fictional and valid only against the local stac
 | Variable | Purpose | Safe local example | Sensitive |
 |---|---|---|---|
 | `ORDER_SERVICE_PORT` | Order Service HTTP port | `8081` | no |
+| `SHIPPING_SERVICE_PORT` / `SHIPPING_GRPC_PORT` | Shipping HTTP/management and gRPC ports | `8085` / `9095` | no |
 | `DB_HOST` / `DB_PORT` | PostgreSQL host and port | `localhost` / `5432` | no |
 | `ORDER_DB_USERNAME` / `ORDER_DB_PASSWORD` | Order Service database credentials | `order_service` / `order-db-local-only-pw` | yes (local-only) |
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka bootstrap address | `localhost:9092` | no |
 | `REDIS_HOST` / `REDIS_PASSWORD` | Redis cache | `localhost` / local-only | yes (local-only) |
 | `OIDC_ISSUER_URI` | Keycloak realm issuer | `http://localhost:8080/realms/fulfillops` | no |
+| `SHIPPING_GRPC_HOST` | Fulfillment's Shipping target when run on the host | `localhost` | no |
 
-The four services each have their own `*_DB_*` credentials. See [`.env.example`](.env.example) for the
+The five services each have their own `*_DB_*` credentials. See [`.env.example`](.env.example) for the
 complete list.
 
 ## Demo instructions
 
-A five-minute walkthrough:
+The commands below exercise the real Order → Inventory → Payment → Fulfillment → Shipping
+path. They require Bash, `curl`, and Python 3; all users and credentials are fictional/local-only.
 
-1. Start the demo: `cp .env.example .env`, `make infra-up`, then `scripts/seed-demo-data.sh`.
-2. Log in as an operator (`operator.demo`, fictional/local-only) at `http://localhost:5173`.
-3. View the KPI overview.
-4. Inspect the work queue and its SLA-breach markers.
-5. Open an order timeline stitched from four services' events.
-6. Acknowledge and assign a seeded incident.
-7. Advance a fulfillment through its stages.
-8. Run one failure/recovery scenario: `tests/failure-scenarios/payment-outage-recovery.sh`.
+Start the complete stack:
 
-Full walkthrough: [`docs/DEMO.md`](docs/DEMO.md). All demo users and data are fictional.
+```bash
+cp .env.example .env
+make demo-up
+docker compose --env-file .env -f infra/compose/docker-compose.yml \
+  -f infra/compose/docker-compose.apps.yml --profile demo ps
+```
+
+Obtain the three role-specific tokens and create stocked inventory plus an order:
+
+```bash
+token_for() {
+  curl -fsS -X POST \
+    http://localhost:8080/realms/fulfillops/protocol/openid-connect/token \
+    -d grant_type=password -d client_id=fulfillops-cli \
+    -d client_secret=fulfillops-cli-local-secret \
+    -d "username=$1" -d "password=$2" |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'
+}
+ADMIN_TOKEN=$(token_for admin.demo 'AdminDemo!123')
+CUSTOMER_TOKEN=$(token_for customer.demo 'CustomerDemo!123')
+OPERATOR_TOKEN=$(token_for operator.demo 'OperatorDemo!123')
+
+RUN_ID=$(date +%s)
+SKU="FLOW-SHIP-$RUN_ID"
+curl -fsS -X POST http://localhost:8082/api/v1/products \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Idempotency-Key: product-$RUN_ID" \
+  -H 'Content-Type: application/json' \
+  -d "{\"sku\":\"$SKU\",\"name\":\"FlowShip demo item\",\"description\":\"local demo\"}"
+curl -fsS -X POST "http://localhost:8082/api/v1/inventory/$SKU/adjustments" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Idempotency-Key: stock-$RUN_ID" \
+  -H 'Content-Type: application/json' \
+  -d '{"changeQuantity":10,"reasonCode":"RESTOCK","reasonDetail":"FlowShip demo"}'
+
+ORDER_JSON=$(curl -fsS -X POST http://localhost:8081/api/v1/orders \
+  -H "Authorization: Bearer $CUSTOMER_TOKEN" \
+  -H "Idempotency-Key: order-$RUN_ID" \
+  -H 'Content-Type: application/json' \
+  -d "{\"items\":[{\"sku\":\"$SKU\",\"quantity\":1,\"unitPrice\":{\"currencyCode\":\"USD\",\"amount\":\"25.00\"}}]}")
+ORDER_ID=$(printf '%s' "$ORDER_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["orderId"])')
+echo "order=$ORDER_ID"
+```
+
+Wait for Kafka choreography to assign a fulfillment, then claim and progress it. `PACKED` is the
+shipping trigger; clients do not supply a tracking number and do not manually mark it dispatched.
+
+```bash
+FULFILLMENT_ID=''
+for attempt in $(seq 1 60); do
+  PAGE=$(curl -fsS 'http://localhost:8084/api/v1/fulfillments?size=100' \
+    -H "Authorization: Bearer $OPERATOR_TOKEN")
+  FULFILLMENT_ID=$(printf '%s' "$PAGE" | python3 -c \
+    'import json,sys; d=json.load(sys.stdin); oid=sys.argv[1]; print(next((x["fulfillmentId"] for x in d["content"] if x["orderId"]==oid), ""))' \
+    "$ORDER_ID")
+  [ -n "$FULFILLMENT_ID" ] && break
+  sleep 1
+done
+[ -n "$FULFILLMENT_ID" ] || { echo 'fulfillment was not assigned'; exit 1; }
+
+get_fulfillment() {
+  curl -fsS "http://localhost:8084/api/v1/fulfillments/$FULFILLMENT_ID" \
+    -H "Authorization: Bearer $OPERATOR_TOKEN"
+}
+version_of() {
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])'
+}
+
+VERSION=$(get_fulfillment | version_of)
+curl -fsS -X POST "http://localhost:8084/api/v1/fulfillments/$FULFILLMENT_ID/claim" \
+  -H "Authorization: Bearer $OPERATOR_TOKEN" -H "If-Match: $VERSION"
+VERSION=$(get_fulfillment | version_of)
+curl -fsS -X PATCH "http://localhost:8084/api/v1/fulfillments/$FULFILLMENT_ID/status" \
+  -H "Authorization: Bearer $OPERATOR_TOKEN" -H "If-Match: $VERSION" \
+  -H 'Content-Type: application/json' -d '{"newStatus":"PICKING","notes":"demo pick"}'
+VERSION=$(get_fulfillment | version_of)
+curl -fsS -X PATCH "http://localhost:8084/api/v1/fulfillments/$FULFILLMENT_ID/status" \
+  -H "Authorization: Bearer $OPERATOR_TOKEN" -H "If-Match: $VERSION" \
+  -H 'Content-Type: application/json' -d '{"newStatus":"PACKED","notes":"demo pack"}'
+
+for attempt in $(seq 1 60); do
+  RESULT=$(get_fulfillment)
+  STATUS=$(printf '%s' "$RESULT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])')
+  [ "$STATUS" = DISPATCHED ] && break
+  sleep 1
+done
+printf '%s\n' "$RESULT" | python3 -m json.tool
+```
+
+The final response shows `status: DISPATCHED` and the Shipping-generated `trackingReference`. Inspect
+both durable records directly when demonstrating the reliability boundary:
+
+```bash
+docker exec fulfillops-postgres psql -U fulfillment_service -d fulfillment_db -x -c \
+  "SELECT status, attempt_count, next_attempt_at, last_error, tracking_number FROM shipping_requests WHERE fulfillment_id = '$FULFILLMENT_ID';"
+docker exec fulfillops-postgres psql -U shipping_service -d shipping_db -x -c \
+  "SELECT shipment_id, request_id, fulfillment_id, carrier, tracking_number, status FROM shipments WHERE fulfillment_id = '$FULFILLMENT_ID';"
+```
+
+To demonstrate retry/recovery, stop Shipping immediately before sending the `PACKED` request for a
+second fulfillment, then inspect the durable state:
+
+```bash
+docker compose --env-file .env -f infra/compose/docker-compose.yml \
+  -f infra/compose/docker-compose.apps.yml --profile demo stop shipping-service
+# Send the PACKED PATCH shown above for the second fulfillment, then wait for one dispatcher attempt.
+docker exec fulfillops-postgres psql -U fulfillment_service -d fulfillment_db -x -c \
+  "SELECT f.status, r.status AS request_status, r.attempt_count, r.next_attempt_at, r.last_error FROM fulfillments f JOIN shipping_requests r USING (fulfillment_id) WHERE f.fulfillment_id = '$FULFILLMENT_ID';"
+docker compose --env-file .env -f infra/compose/docker-compose.yml \
+  -f infra/compose/docker-compose.apps.yml --profile demo start shipping-service
+```
+
+While Shipping is unavailable the query must show fulfillment `PACKED`, request `FAILED_RETRYABLE`,
+and persisted retry metadata. After restart, the same stable request is retried, completes once, stores
+tracking, and advances the fulfillment to `DISPATCHED`.
+
+### Metrics and traces
+
+- Shipping metrics: `http://localhost:8085/actuator/prometheus`
+- Fulfillment metrics: `http://localhost:8084/actuator/prometheus`
+- Prometheus UI/targets: `http://localhost:9090/targets`
+- Grafana: `http://localhost:3000`
+
+```bash
+curl -fsS http://localhost:8085/actuator/prometheus | grep '^shipping_'
+curl -fsS http://localhost:8084/actuator/prometheus | grep '^shipping_dispatch_'
+```
+
+Shipping exposes `shipping_creation_success_total`, `shipping_creation_failed_total`,
+`shipping_duplicate_request_total`, `shipping_grpc_requests_total`, and
+`shipping_grpc_failures_total`. Fulfillment exposes `shipping_dispatch_success_total` and
+`shipping_dispatch_retry_total`. Event-specific counters appear after that path has run.
+
+In Grafana, open **Explore**, choose the provisioned **Tempo** data source, search for service
+`fulfillment-service` and span `task shippingDispatcher.dispatch`, then open the result. The trace
+shows the dispatcher span, `fulfillment.shipping.dispatch`, the gRPC client
+`flowship.shipping.v1.ShippingService/CreateShipment`, and the matching Shipping server span. The
+Tempo API is also available at `http://localhost:3200/api/search`.
+
+The original console walkthrough remains in [`docs/DEMO.md`](docs/DEMO.md).
 
 ## Common commands
 
@@ -447,9 +666,9 @@ Full walkthrough: [`docs/DEMO.md`](docs/DEMO.md). All demo users and data are fi
 ## Project structure
 
 ```
-services/            # order / inventory / payment / fulfillment — a Spring Boot module each
+services/            # order / inventory / payment / fulfillment / shipping Spring Boot modules
 apps/ops-console/    # React + TypeScript operations console
-contracts/           # JSON Schema event contracts + validation test (no production code)
+contracts/           # JSON Schema events plus the generated-code grpc-contracts Maven module
 infra/               # Docker Compose, Kubernetes (Kustomize), Terraform (AWS reference), Keycloak realm
 tests/               # failure-scenario scripts and k6 load tests
 scripts/             # smoke, seed, demo, kind-deploy, verify-all, audit-repo
@@ -462,6 +681,7 @@ docs/                # architecture, events, KPIs, testing, security, runbook, d
 - Payment is a deterministic simulator, not a real gateway.
 - Kafka delivery is at least once; the project never claims exactly-once.
 - Local Kafka and Redis are single-node; Postgres is one instance with a database per service.
+- Shipping uses a local deterministic carrier/tracking allocator, not a real carrier API.
 - Kubernetes and Terraform are deployment references — validated, but not applied to a real cloud.
 - Some admin operations (refunds, inventory adjustments) are API-only, with no console screen yet.
 - Grafana and distributed-trace screenshots require a locally running observability stack.
@@ -478,4 +698,5 @@ Full list: [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md).
 
 ## License
 
-Released under the [MIT License](LICENSE).
+FlowShip preserves the original FulfillOps copyright notice, attribution, and terms. Released under
+the original [MIT License](LICENSE).

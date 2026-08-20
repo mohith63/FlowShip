@@ -45,3 +45,14 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: fulfillment-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: shipping-service
+  namespace: fulfillops
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: shipping-service

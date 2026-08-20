@@ -1,0 +1,34 @@
+syntax = "proto3";
+
+package flowship.shipping.v1;
+
+option java_multiple_files = true;
+option java_package = "com.ahmedali.flowship.shipping.v1";
+option java_outer_classname = "ShippingServiceProto";
+
+service ShippingService {
+  rpc CreateShipment(CreateShipmentRequest) returns (CreateShipmentResponse);
+}
+
+message CreateShipmentRequest {
+  string request_id = 1;
+  string order_id = 2;
+  string fulfillment_id = 3;
+}
+
+message CreateShipmentResponse {
+  string shipment_id = 1;
+  string fulfillment_id = 2;
+  string carrier = 3;
+  string tracking_number = 4;
+  ShipmentStatus shipment_status = 5;
+}
+
+enum ShipmentStatus {
+  SHIPMENT_STATUS_UNSPECIFIED = 0;
+  CREATED = 1;
+  READY_FOR_PICKUP = 2;
+  IN_TRANSIT = 3;
+  OUT_FOR_DELIVERY = 4;
+  DELIVERED = 5;
+}

@@ -1,6 +1,11 @@
 spring:
   application:
     name: fulfillment-service
+  grpc:
+    client:
+      channel:
+        shipping:
+          target: static://${SHIPPING_GRPC_HOST:localhost}:${SHIPPING_GRPC_PORT:9095}
   task:
     scheduling:
       pool:
@@ -82,6 +87,14 @@ app:
   fulfillment:
     sla-duration: PT24H
     warehouse-ids: WH-ATL-1,WH-DFW-2,WH-SEA-3,WH-ORD-4
+  shipping:
+    grpc-deadline: PT3S
+    max-attempts: 5
+    base-backoff: PT2S
+    max-backoff: PT1M
+    processing-timeout: PT1M
+    dispatch-interval: 500ms
+    batch-size: 20
   cors:
     # The ops console's dev server — not a secret, override per environment if needed.
     allowed-origin: http://localhost:5173
