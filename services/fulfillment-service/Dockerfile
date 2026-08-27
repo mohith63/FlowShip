@@ -10,7 +10,7 @@
 # tag is kept alongside the digest only as a human-readable hint. Refresh both digests
 # together when bumping the JDK.
 
-FROM eclipse-temurin:21-jdk-noble@sha256:35685c7e23352983a48882d97cd9875f5284c228db71d1e2476e5e6c1bab1080 AS build
+FROM eclipse-temurin:25-jdk-noble@sha256:534968c051301957beae735e7ba1db54d99ddecf08746d3b9d4f318cc132dbc3 AS build
 WORKDIR /workspace
 
 COPY .mvn/ .mvn/
@@ -28,7 +28,7 @@ COPY contracts/grpc-contracts/src contracts/grpc-contracts/src
 COPY services/fulfillment-service/src services/fulfillment-service/src
 RUN ./mvnw -q -pl services/fulfillment-service -am package -DskipTests
 
-FROM eclipse-temurin:21-jre-noble@sha256:373787d1d45a87f084fda43e7de0e9acf5eedee049446efac738f13587ec4c64
+FROM eclipse-temurin:25-jre-noble@sha256:b4c93a50fc67612798db73d68ca3b0ee4ebdd51736e59cca370e689b9797037e
 
 # Supplied by the build (CI passes the real values); the defaults keep a bare
 # `docker build` working locally. These only feed the OCI labels below — no secret
